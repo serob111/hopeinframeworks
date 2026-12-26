@@ -6,18 +6,63 @@ services:
     volumes:
       - db-data:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      test: ["CMD-SHELL", "pg_isready -U postgres -h 127.0.0.1"]
       interval: 5s
       timeout: 5s
       retries: 10
-
-  app:
-    build: .
+    restart: unless-stopped
+  migrate:
+    build:
+      context: .
+      target: migrate
+    init: true
+    command:
+      - sh
+      - -c
+      - >-
+        rm -f /tmp/migrated
+        && npx prisma migrate deploy
+        && touch /tmp/migrated
+        && exec sleep infinity
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/migrated"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
+      start_interval: 1s
     environment:
       DATABASE_URL: postgresql://postgres:postgres@db:5432/postgres
     depends_on:
       db:
         condition: service_healthy
+
+  app:
+    build:
+      context: .
+      target: app
+    init: true
+    deploy:
+      replicas: 2
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@db:5432/postgres
+    depends_on:
+      migrate:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch('http://127.0.0.1:3000/health')
+          .then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 1s
+    restart: unless-stopped
 
   nginx:
     image: nginx:alpine
@@ -26,7 +71,9 @@ services:
     ports:
       - "3000:80"
     depends_on:
-      - app
+      app:
+        condition: service_healthy
+    restart: unless-stopped
 
 volumes:
   db-data:

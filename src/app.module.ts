@@ -2,19 +2,34 @@ import { ApolloServerPluginLandingPageLocalDefault } from '@apollo/server/plugin
 import { ApolloDriver, ApolloDriverConfig } from '@nestjs/apollo';
 import { Module } from '@nestjs/common';
 import { GraphQLModule } from '@nestjs/graphql';
-import { AppResolver } from './app.resolver.js';
+import { formatError } from './common/errors.js';
+import { HealthController } from './health/health.controller.js';
 import { PrismaModule } from './prisma/prisma.module.js';
+import {
+  type GraphQLContext,
+  WalletLoadersFactory,
+} from './wallet/wallet.loaders.js';
+import { WalletModule } from './wallet/wallet.module.js';
 
 @Module({
   imports: [
-    GraphQLModule.forRoot<ApolloDriverConfig>({
+    GraphQLModule.forRootAsync<ApolloDriverConfig>({
       driver: ApolloDriver,
-      autoSchemaFile: true,
-      playground: false,
-      plugins: [ApolloServerPluginLandingPageLocalDefault()],
+      imports: [WalletModule],
+      inject: [WalletLoadersFactory],
+      useFactory: (loaders: WalletLoadersFactory) => ({
+        autoSchemaFile: true,
+        playground: false,
+        introspection: true,
+        plugins: [ApolloServerPluginLandingPageLocalDefault()],
+        includeStacktraceInErrorResponses: false,
+        formatError,
+        context: (): GraphQLContext => ({ loaders: loaders.create() }),
+      }),
     }),
     PrismaModule,
+    WalletModule,
   ],
-  providers: [AppResolver],
+  controllers: [HealthController],
 })
 export class AppModule {}
